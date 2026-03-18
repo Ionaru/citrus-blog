@@ -1,0 +1,268 @@
+-- Build blogs page
+
+export default define.page(function Blogs() {
+  const blogs = getBlogPosts();
+
+  return (
+    <div class="flex flex-col gap-4 max-w-2xl mx-auto my-8">
+      <p>Most recent blogs:</p>
+      {blogs.toArray().map((blog, index) => (
+        <BlogPreview
+          text={blog.text}
+          link={blog.link}
+          tags={blog.tags}
+          isLatest={index === 0}
+        />
+      ))}
+    </div>
+  );
+});
+
+EDIT HEAD TITLE
+
+
+-- Build layout
+
+export default define.layout(function RootLayout({ Component, url }) {
+  return (
+    <div class="min-h-screen grid grid-rows-[auto_1fr_auto]">
+      <NavBar currentPath={url.pathname} />
+      <main class="bg-base-200">
+        <Component />
+      </main>
+      <Footer />
+    </div>
+  );
+});
+
+
+
+-- Build Blog[name] page
+
+export default define.page(({ params }) => {
+  const blogPost = getBlogPost(params.name + ".md");
+  return (
+    <div class="flex flex-col gap-4 max-w-4xl mx-auto my-8">
+      <a href="/blogs" class="btn btn-ghost w-max">⬅️ Back to blogs</a>
+      <BlogPost text={blogPost.text} tags={blogPost.tags} />
+    </div>
+  );
+});
+
+
+-- Build middleware for session
+
+=> utils.ts
+
+export interface State {
+  session: {
+    id: string;
+    data: {
+      reactionsGiven: Record<string, number>;
+    };
+  };
+}
+
++> middlewares/session.ts
+
+import { getCookies, setCookie } from "@std/http";
+import { define } from "../utils.ts";
+import { getSession, upsertSession } from "../utils/db.ts";
+
+export const sessionMiddleware = define.middleware(async (ctx) => {
+  const cookies = getCookies(ctx.req.headers) as Record<
+    string,
+    string | undefined
+  >;
+  let sessionId = cookies.session;
+
+  if (sessionId) {
+    const session = await getSession(sessionId);
+    if (session) {
+      ctx.state.session = {
+        id: session.id,
+        data: JSON.parse(session.data),
+      };
+    } else {
+      // Session is invalid, start new session
+      sessionId = crypto.randomUUID();
+      ctx.state.session = {
+        id: sessionId,
+        data: {
+          reactionsGiven: {},
+        },
+      };
+    }
+  } else {
+    // Start new session
+    sessionId = crypto.randomUUID();
+    ctx.state.session = {
+      id: sessionId,
+      data: {
+        reactionsGiven: {},
+      },
+    };
+  }
+
+  const response = await ctx.next();
+
+  setCookie(response.headers, {
+    name: "session",
+    value: sessionId,
+    path: "/",
+    maxAge: 60 * 60 * 24 * 30, // 30 days
+  });
+
+  // Write session data back to database
+  await upsertSession(sessionId, JSON.stringify(ctx.state.session.data));
+
+  return response;
+});
+
+=> _middleware.ts
+
+add to array
+
+
+
+-- Build reactions
+
++> blogs/[name].tsx
+
+define handlers
+GET
+  async GET(ctx) {
+    const reactions = await getReactions(ctx.params.name);
+    return {
+      data: {
+        thumbsUp: reactions.filter((reaction) => reaction.reaction === "👍")
+          ?.length,
+        lightbulbs: reactions.filter((reaction) =>
+          reaction.reaction === "💡"
+        )?.length || 0,
+        eyes: reactions.filter((reaction) =>
+          reaction.reaction === "👀"
+        )?.length || 0,
+        thinking: reactions.filter((reaction) =>
+          reaction.reaction === "🤔"
+        )?.length || 0,
+        fire: reactions.filter((reaction) =>
+          reaction.reaction === "🔥"
+        )?.length || 0,
+      },
+    };
+  },
+
+
+POST
+  async POST(ctx) {
+    const body = await ctx.req.json();
+    insertReaction(
+      ctx.params.name,
+      body.icon,
+      ctx.state.session?.id ?? "anonymous",
+    );
+    // Update ctx.state.session
+    return new Response(null, { status: 204 });
+  },
+
+
+define.page<typeof handler>
+Add signals for data, show data typed
+
+  const thumbsUp = useSignal(data.thumbsUp);
+  const lightbulbs = useSignal(data.lightbulbs);
+  const eyes = useSignal(data.eyes);
+  const thinking = useSignal(data.thinking);
+  const fire = useSignal(data.fire);
+
+      <div class="flex gap-2">
+        <ReactionButton likes={thumbsUp} icon="👍" />
+        <ReactionButton likes={lightbulbs} icon="💡" />
+        <ReactionButton likes={eyes} icon="👀" />
+        <ReactionButton likes={thinking} icon="🤔" />
+        <ReactionButton likes={fire} icon="🔥" />
+      </div>
+
+
+
++> ReactionButton.tsx
+
+import { Signal } from "@preact/signals";
+import { ReactionIcon } from "../components/ReactionIcon.tsx";
+
+interface ReactionButtonProps {
+  likes: Signal<number>;
+  icon: string;
+}
+
+async function handleReaction(icon: string, likes: Signal<number>) {
+  const response = await fetch(document.location.href, {
+    method: "POST",
+    body: JSON.stringify({ icon }),
+  });
+  if (response.ok) {
+    likes.value++;
+  }
+}
+
+export function ReactionButton(props: Readonly<ReactionButtonProps>) {
+  return (
+    <ReactionIcon
+      icon={props.icon}
+      likes={props.likes}
+      onClick={() => handleReaction(props.icon, props.likes)}
+    />
+  );
+}
+
+
+
+
+
+-- BUILD TOASTS
+
++> utils/toasts.ts helper
+
+import computed & signal
+
+Toast interface (id, kind, message)
+
+const _toasts = signal<Toast[]>
+export const toasts = computed(() => _toasts.value);
+
+export pushToast function (input Omit<Toast, id>, ttl = 3000) {
+
+id = crypto.randomUUID()
+_toasts.value = [..._toasts.value, { id, ...input }];
+setTimeout(() => dismissToast(id), ttlMs);
+
+}
+
+export dismissToast function (id) {
+_toasts.value = _toasts.value.filter((t) => t.id !== id);
+}
+
+Geen grenzen tussen client/server -> opletten!
+
+evt IS_BROWSER toevoegen
+
++> ToastContainer.tsx island
+
+import toasts
+    <div class="toast z-50 bottom-24">
+      {toasts.value.map((toast) => (
+        <Toast message={toast.message} type={toast.kind} />
+      ))}
+    </div>
+
+=> ReactionButton.tsx island
+
+  if (response.ok) {
+    pushToast({ message: "Reaction added", kind: "success" });
+    likes.value++;
+  }
+
+=> _layout.tsx
+
+ToastContainer toevoegen aan main
